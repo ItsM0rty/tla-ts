@@ -2860,12 +2860,20 @@ const planModel = (
   }
   if (options.isService === true) {
     const complete = getFreeName("CompleteRequest");
+    const timeOut = getFreeName("TimeOutRequest");
+    const loseReply = getFreeName("LoseReply");
+    const getTimeOutStep = (isApplied: string) =>
+      `\\E i \\in {j \\in 1..Len(ApplyTo(IoLabels, ${variable})) : ApplyTo(IoTimeouts, ${variable})[j]} : ${getServiceStep(`ApplyTo(IoTimeOut, <<${variable}, i, ${isApplied}>>)`, ["i"])}`;
     steps.push(
       IO_CALLS,
       ...serviceActions,
       `${complete} == \\E i \\in 1..Len(ApplyTo(IoLabels, ${variable})) : ${getServiceStep(`ApplyTo(IoComplete, <<${variable}, i>>)`, ["i"])}`,
+      `${timeOut} == ${getTimeOutStep("False")}`,
+      `${loseReply} == ${getTimeOutStep("True")}`,
     );
-    checkSteps.push({ kind: "Identifier", name: complete, location: module.location });
+    for (const name of [complete, timeOut, loseReply]) {
+      checkSteps.push({ kind: "Identifier", name, location: module.location });
+    }
   }
   const startConditions = [
     ...changes,

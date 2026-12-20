@@ -3,9 +3,9 @@ import { foldNames } from "./library";
 export const IO_MODULE = "tla-ts:io";
 
 export const IO_MODEL = `const open = [];
-export const request = (label, effect) =>
+export const request = (label, effect, options) =>
   new Promise((resolve, reject) => {
-    open.push({ label: String(label), effect, resolve, reject });
+    open.push({ label: String(label), effect, resolve, reject, canTimeOut: options?.canTimeOut === true });
   });
 export const complete = (index) => {
   const done = open.splice(index, 1)[0];
@@ -15,20 +15,32 @@ export const complete = (index) => {
     done.reject(error);
   }
 };
+export const timeOut = (index, isApplied) => {
+  const done = open.splice(index, 1)[0];
+  if (isApplied) {
+    try {
+      done.effect();
+    } catch {}
+  }
+  done.reject(new Error(\`\${done.label} timed out\`));
+};
 export const getLabels = () => open.map((pending) => pending.label);
+export const getTimeouts = () => open.map((pending) => pending.canTimeOut);
 `;
 
 export const IO_DRIVER = {
   start: "$tlaTsIoStart",
   complete: "$tlaTsIoComplete",
   labels: "$tlaTsIoLabels",
+  timeOut: "$tlaTsIoTimeOut",
+  timeouts: "$tlaTsIoTimeouts",
   returned: "$tlaTsIoReturned",
 };
 
 export const getIoDriverCode = (
   entries: number,
   limit: number,
-) => `import { complete as ${IO_DRIVER.complete}, getLabels as ${IO_DRIVER.labels} } from ${JSON.stringify(IO_MODULE)};
+) => `import { complete as ${IO_DRIVER.complete}, getLabels as ${IO_DRIVER.labels}, timeOut as ${IO_DRIVER.timeOut}, getTimeouts as ${IO_DRIVER.timeouts} } from ${JSON.stringify(IO_MODULE)};
 const $tlaTsIoRunning = [${Array.from({ length: entries }, () => "0").join(", ")}];
 const $tlaTsIoReturns = [];
 const ${IO_DRIVER.start} = (index, entry, ...args) => {
@@ -92,6 +104,8 @@ IoSettled(r, started) ==
   ELSE IF d.s.written THEN {[fault |-> "", s |-> StepEnd(d.s), started |-> IF Val(r) = True THEN started ELSE <<>>, returns |-> d.returns]} ELSE {}
 IoLabels(s) == LET r == Completed(ModelCall(s, N("${IO_DRIVER.labels}"), <<>>)) IN Shown(r.s, Val(r), 0)
 IoComplete(a) == IoSettled(ModelCall(StepStart(a[1]), N("${IO_DRIVER.complete}"), <<IntV(a[2] - 1)>>), <<>>)
+IoTimeouts(s) == LET r == Completed(ModelCall(s, N("${IO_DRIVER.timeouts}"), <<>>)) IN Shown(r.s, Val(r), 0)
+IoTimeOut(a) == IoSettled(ModelCall(StepStart(a[1]), N("${IO_DRIVER.timeOut}"), <<IntV(a[2] - 1), a[3]>>), <<>>)
 IoStepped(o) == IF o.fault = "" THEN TRUE ELSE Assert(FALSE, o.fault)`);
 
 export const IO_CALLS = String.raw`RECURSIVE IoRepeated(_, _)

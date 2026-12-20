@@ -5,6 +5,7 @@ import { pathToFileURL } from "node:url";
 import { describe, expect, it } from "vite-plus/test";
 import { copyFixtures, getExit, runCli, runNode } from "./typescript-cli-harness";
 import { DIST_CLI } from "./cli-harness";
+import { IO_MODEL } from "../../src/typescript/spec/io";
 
 describe("the CLI with TypeScript files", () => {
   it("loads the compiler once with require in the checking worker", () => {
@@ -1321,6 +1322,73 @@ ${trace}
         ]);
       },
     );
+
+    it("reports a retry that charges twice after the provider charges and the reply is lost", () => {
+      const result = runCli(copyFixtures("service-retry"), ["src"]);
+      expect(result.status).toBe(12);
+      expect(getTraceOutput(result.stdout))
+        .toContain(`Error: Invariant checkout.chargesOnce is violated.
+Error: The behavior up to this point is:
+State 1: <Initial predicate>
+/\\ openRequests = <<>>
+/\\ running = <<>>
+/\\ returned = <<>>
+
+State 2: <checkout_checkout("order_1")>
+/\\ openRequests = <<"charge order_1 attempt 1">>
+/\\ running = <<"checkout.checkout(\\"order_1\\")">>
+/\\ returned = <<>>
+
+State 3: <LoseReply>
+/\\ openRequests = <<"charge order_1 attempt 2">>
+/\\ running = <<"checkout.checkout(\\"order_1\\")">>
+/\\ returned = <<>>
+
+State 4: <CompleteRequest>
+/\\ openRequests = <<>>
+/\\ running = <<>>
+/\\ returned = <<"checkout.checkout(\\"order_1\\") returns \\"paid\\"">>
+
+20 states generated, 16 distinct states found, 9 states left on queue.`);
+    });
+
+    it("charges twice in Node when the first reply is lost, as the trace shows", () => {
+      const directory = copyFixtures("service-retry");
+      writeFileSync(
+        join(directory, "replay.mjs"),
+        `import { registerHooks } from "node:module";
+const ioUrl = ${JSON.stringify(`data:text/javascript,${encodeURIComponent(IO_MODEL)}`)};
+registerHooks({ resolve: (specifier, context, next) => specifier === "tla-ts:io" ? { url: ioUrl, shortCircuit: true } : next(specifier, context) });
+const io = await import(ioUrl);
+const { checkout, chargesOnce } = await import("./src/checkout.ts");
+const result = checkout("order_1");
+const settle = () => new Promise((resolve) => setImmediate(resolve));
+await settle();
+io.timeOut(0, true);
+await settle();
+io.complete(0);
+console.log(JSON.stringify({ result: await result, isChargedOnce: chargesOnce() }));
+`,
+      );
+      expect(JSON.parse(runNode(directory, "replay.mjs").stdout)).toEqual({
+        result: "paid",
+        isChargedOnce: false,
+      });
+    });
+
+    it("passes a retry that reuses one idempotency key for every attempt", () => {
+      const directory = copyFixtures("service-retry");
+      const checkout = join(directory, "src", "checkout.ts");
+      writeFileSync(
+        checkout,
+        readFileSync(checkout, "utf8").replace("`${orderId} attempt ${attempt}`", "orderId"),
+      );
+      const result = runCli(directory, ["src"]);
+      expect(result.status).toBe(0);
+      expect(result.stdout).toContain(
+        "101 states generated, 22 distinct states found, 0 states left on queue.",
+      );
+    });
 
     it.each([
       [["a/b.ts", "a_b.ts"], "tla-ts can't name both a/b.ts and a_b.ts a_b in a service's entry"],
